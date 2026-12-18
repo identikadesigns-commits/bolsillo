@@ -178,21 +178,39 @@ function buildWidget(D, family) {
 }
 
 /* ---------- la app (la misma interfaz que en Android) ---------- */
+const sleep = ms => new Promise(r => Timer.schedule(ms, false, r));
+
 async function openApp(D, rem, mode) {
   const wv = new WebView();
   const init = JSON.stringify({ data: D, rem, mode }).replace(/</g, "\\u003c");
-  await wv.loadHTML(HTML.replace("<head>", "<head><script>window.SC=" + init + ";</script>"));
+  const page = HTML.split("<head>").join("<head><script>window.SC=" + init + ";</script>");
+  await wv.loadHTML(page);
   let open = true;
-  const closed = wv.present(true).then(() => { open = false; return null; });
+  wv.present(true).then(() => { open = false; }, () => { open = false; });
+
+  // La página deja en cola lo que hay que guardar; aquí se recoge cada 0,25 s con una llamada corta.
+  // Nunca se termina el script mientras la ventana esté abierta (eso la dejaba en negro).
+  const take = async () => {
+    const out = await wv.evaluateJavaScript("window.SC_take ? SC_take() : ''", false);
+    if (!out) return;
+    for (const msg of JSON.parse(out)) {
+      if (msg.k === "save") { writeText(DATA, msg.v); D = JSON.parse(msg.v); await scheduleReminder(D, rem); }
+      if (msg.k === "rem") { writeText(REM, msg.v); rem = JSON.parse(msg.v); await scheduleReminder(D, rem); }
+    }
+  };
+  let fails = 0, warned = false;
   while (open) {
-    let m;
-    try { m = await Promise.race([wv.evaluateJavaScript("SC_next(completion)", true), closed]); }
-    catch (e) { break; }
-    if (!m) continue;
-    const msg = JSON.parse(m);
-    if (msg.k === "save") { writeText(DATA, msg.v); D = JSON.parse(msg.v); await scheduleReminder(D, rem); }
-    if (msg.k === "rem") { writeText(REM, msg.v); rem = JSON.parse(msg.v); await scheduleReminder(D, rem); }
+    await sleep(250);
+    try { await take(); fails = 0; }
+    catch (e) {
+      fails++;
+      if (fails >= 8 && !warned && open) {
+        warned = true;
+        const a = new Alert(); a.title = "Bolsillo: no puedo guardar"; a.message = String(e); a.addAction("OK"); await a.present();
+      }
+    }
   }
+  try { await take(); } catch (e) {} // lo último que se guardó justo antes de cerrar
 }
 
 /* ---------- actualización automática (como Ciclo) ---------- */
@@ -229,7 +247,9 @@ if (config.runsInWidget) {
   await checkUpdate(12);
 } else {
   const mode = (args.queryParameters && args.queryParameters.mode) || "";
-  checkUpdate(0); // en paralelo: no retrasa la apertura; la versión nueva se usa la próxima vez
-  await openApp(D, rem, mode);
+  const upd = checkUpdate(0); // en paralelo: no retrasa la apertura; la versión nueva se usa la próxima vez
+  try { await openApp(D, rem, mode); }
+  catch (e) { const a = new Alert(); a.title = "Bolsillo no pudo abrirse"; a.message = String(e) + "\n\nVersión " + VERSION; a.addAction("OK"); await a.present(); }
+  await upd; // que una actualización a medio descargar termine antes de cerrar
 }
 Script.complete();

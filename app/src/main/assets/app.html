@@ -4,6 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <title>Bolsillo</title>
+<script>
+/* Si algo falla, mostrarlo en pantalla (para poder diagnosticar con una captura) en vez de quedar en blanco. */
+window.addEventListener("error", e => {
+  const s = document.createElement("div");
+  s.style.cssText = "position:fixed;left:8px;right:8px;bottom:8px;z-index:99;background:#b00020;color:#fff;font:12px/16px system-ui;padding:8px 10px;border-radius:10px;white-space:pre-wrap";
+  s.textContent = "Error: " + e.message + (e.lineno ? " (línea " + e.lineno + ")" : "");
+  (document.body || document.documentElement).appendChild(s);
+});
+</script>
 <style>
 /*
   DECISIONES (antes de diseñar)
@@ -339,12 +348,12 @@ section{padding-block:28px 0}
 <script>
 "use strict";
 /* ---------- puente nativo (o simulador) ---------- */
-/* iPhone (Scriptable): el script inyecta window.SC = {data, rem, mode} y recoge cada cambio con SC_next(completion). */
+/* iPhone (Scriptable): el script inyecta window.SC = {data, rem, mode} y recoge los cambios con SC_take() cada 0,25 s. */
 const IOS = typeof window.SC === "object" && window.SC !== null;
 if(IOS){
-  const q = []; let waiter = null;
-  window.SC_send = o => { const m = JSON.stringify(o); if(waiter){ const w = waiter; waiter = null; w(m); } else q.push(m); };
-  window.SC_next = done => { if(q.length) done(q.shift()); else waiter = done; };
+  const q = [];
+  window.SC_send = o => { q.push(JSON.stringify(o)); };
+  window.SC_take = () => q.length ? "[" + q.splice(0).join(",") + "]" : "";
 }
 const NATIVE = typeof window.Android !== "undefined" || IOS;
 const Bridge = {

@@ -120,6 +120,16 @@ function button(row, label, bg, fg, url) {
   b.url = url;
 }
 
+/* "Te queda": ingresos del mes menos gastos del mes (lo mismo que muestra la app). */
+function leftLine(stack, s, size) {
+  if (!s.hasBanks || (!s.mes && !s.inc)) return false;
+  const left = s.inc - s.mes;
+  const r = stack.addStack(); r.layoutHorizontally(); r.bottomAlignContent();
+  text(r, left < 0 ? "Te pasaste " : "Te queda ", size, GREY);
+  text(r, money(Math.abs(left)), size, left < 0 ? "#FF9B8A" : "#C8F03C", "bold");
+  return true;
+}
+
 function buildWidget(D, family) {
   const s = summary(D);
   const w = new ListWidget();
@@ -136,7 +146,8 @@ function buildWidget(D, family) {
     w.addSpacer();
     const img = w.addImage(bars(s, 130, 34)); img.imageSize = new Size(130, 34);
     w.addSpacer(6);
-    text(w, s.hasBanks ? "Mes " + money(s.mes) : "Toca para empezar", 11, GREY);
+    if (!leftLine(w, s, 11)) text(w, s.hasBanks ? "Nada este mes todavía" : "Toca para empezar", 11, GREY);
+    else { w.addSpacer(1); text(w, "Mes " + money(s.mes), 11, GREY); }
     return w;
   }
 
@@ -146,12 +157,13 @@ function buildWidget(D, family) {
   left.addSpacer(2);
   text(left, money(s.q), 28, "#FFFFFF", "bold");
   left.addSpacer(4);
+  if (leftLine(left, s, 13)) left.addSpacer(2);
   let info;
   if (!s.hasBanks) info = "Toca para empezar";
   else if (!s.mes && !s.inc) info = "Nada este mes todavía";
-  else info = "Mes " + money(s.mes) + (s.inc ? "  ·  Ingresos " + money(s.inc) : "");
+  else if (family === "large") info = "Mes " + money(s.mes) + (s.inc ? "  ·  Ingresos " + money(s.inc) : "");
+  else info = "Mes " + money(s.mes) + (s.cats.length ? "  ·  Más en " + s.cats[0][0] : "");
   text(left, info, 12, GREY);
-  if (s.cats.length && family !== "large") { left.addSpacer(2); text(left, "Más en " + s.cats[0][0], 12, GREY); }
   top.addSpacer();
   const img = top.addImage(bars(s, 96, 52)); img.imageSize = new Size(96, 52);
 

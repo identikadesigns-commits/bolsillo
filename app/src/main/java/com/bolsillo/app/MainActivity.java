@@ -17,11 +17,13 @@ import android.webkit.WebViewClient;
 
 import org.json.JSONObject;
 
-/** Pantalla única: la interfaz es app.html (animaciones CSS) dentro de un WebView, sin internet. */
+/** Pantalla única: la interfaz es app.html (animaciones CSS) dentro de un WebView. Internet solo para actualizaciones. */
 public class MainActivity extends Activity {
     private WebView web;
     private boolean loaded = false;
     private String pendingMode = "";
+    private Updater.Release update;
+    private volatile boolean downloading = false;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -41,13 +43,14 @@ public class MainActivity extends Activity {
         s.setTextZoom(100); // el diseño está medido; que el tamaño de letra del sistema no lo rompa
         web.addJavascriptInterface(new Bridge(), "Android");
         web.setWebViewClient(new WebViewClient() {
-            @Override public void onPageFinished(WebView v, String url) { loaded = true; }
+            @Override public void onPageFinished(WebView v, String url) { loaded = true; checkUpdate(); }
             @Override public boolean shouldOverrideUrlLoading(WebView v, android.webkit.WebResourceRequest r) { return true; }
         });
         web.loadUrl("file:///android_asset/app.html");
         setContentView(web);
 
         Reminder.schedule(this);
+        UpdateJob.schedule(this);
         if (Build.VERSION.SDK_INT >= 33 && Reminder.enabled(this)
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                 && !Store.prefs(this).getBoolean("asked_notif", false)) {
@@ -74,7 +77,30 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         // Si el día cambió con la app abierta en segundo plano, recalcular.
-        if (loaded) web.evaluateJavascript("window.refresh&&refresh()", null);
+        if (loaded) {
+            web.evaluateJavascript("window.refresh&&refresh()", null);
+            checkUpdate();
+        }
+    }
+
+    /** Busca en GitHub si hay versión nueva y se la pasa a la interfaz (tarjeta «Hay una versión nueva»). */
+    private void checkUpdate() {
+        if (downloading) return;
+        Updater.checkAsync(r -> runOnUiThread(() -> {
+            update = r;
+            if (!loaded || isFinishing()) return;
+            String js = "null";
+            if (r != null) {
+                try {
+                    js = new JSONObject().put("name", r.name).put("notes", r.notes).toString();
+                } catch (Exception ignored) { }
+            }
+            web.evaluateJavascript("window.onUpdate&&onUpdate(" + js + ")", null);
+        }));
+    }
+
+    private void js(String code) {
+        runOnUiThread(() -> { if (!isFinishing()) web.evaluateJavascript(code, null); });
     }
 
     @SuppressWarnings("deprecation")
@@ -117,6 +143,27 @@ public class MainActivity extends Activity {
                         .put("h", Store.prefs(MainActivity.this).getInt("rem_h", 20))
                         .put("m", Store.prefs(MainActivity.this).getInt("rem_m", 30)).toString();
             } catch (Exception e) { return "null"; }
+        }
+
+        @JavascriptInterface public void installUpdate() {
+            runOnUiThread(() -> {
+                if (update == null || downloading) return;
+                if (!getPackageManager().canRequestPackageInstalls()) {
+                    web.evaluateJavascript("window.onUpdateNeedsPermission&&onUpdateNeedsPermission()", null);
+                    return;
+                }
+                downloading = true;
+                Updater.Release r = update;
+                new Thread(() -> Updater.downloadAndInstall(getApplicationContext(), r,
+                        pct -> js("window.onUpdateProgress&&onUpdateProgress(" + pct + ")"),
+                        err -> { downloading = false; js("window.onUpdateError&&onUpdateError(" + JSONObject.quote(err) + ")"); }),
+                        "bolsillo-update").start();
+            });
+        }
+
+        @JavascriptInterface public void openInstallSettings() {
+            runOnUiThread(() -> startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    android.net.Uri.parse("package:" + getPackageName()))));
         }
 
         @JavascriptInterface public void setReminder(boolean on, int h, int m) {

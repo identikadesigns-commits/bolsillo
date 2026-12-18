@@ -1,14 +1,38 @@
 plugins { id 'com.android.application' }
 
+def vp = new Properties()
+vp.load(rootProject.file('version.properties').newInputStream())
+def ksf = rootProject.file('firma/keystore.properties')
+def ks = new Properties()
+if (ksf.exists()) ks.load(ksf.newInputStream())
+
 android {
     namespace 'com.bolsillo.app'
     compileSdk 34
+    buildFeatures { buildConfig true }
     defaultConfig {
         applicationId 'com.bolsillo.app'
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName '0.1'
+        versionCode vp.versionCode as int
+        versionName vp.versionName
+        buildConfigField 'String', 'UPDATE_REPO', "\"${vp.repo}\""
+    }
+    signingConfigs {
+        release {
+            if (ksf.exists()) {
+                storeFile rootProject.file('firma/bolsillo-release.jks')
+                storePassword ks.storePassword
+                keyAlias ks.keyAlias
+                keyPassword ks.keyPassword
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
     }
     lint {
         checkReleaseBuilds false

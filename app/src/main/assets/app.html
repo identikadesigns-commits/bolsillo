@@ -238,6 +238,15 @@ section{padding-block:28px 0}
 .toast.show{transform:translate(-50%,0);opacity:1}
 .toast .ck{width:18px;height:18px;border-radius:9px;background:var(--lime);color:var(--lime-ink);display:grid;place-items:center;font-size:12px;font-weight:900}
 
+/* actualización (Android) */
+.upd{background:var(--card);border-radius:16px;padding:16px;box-shadow:inset 0 0 0 2px var(--ink)}
+.upd b{display:block;font-size:15px}
+.upd p{font-size:13px;line-height:20px;color:var(--t2);margin-top:4px}
+.upd .btn{margin-top:12px;width:100%;height:44px;border-radius:12px;background:var(--ink);color:#fff;font-size:15px;font-weight:700;transition:transform .2s var(--out),opacity .2s}
+.upd .btn:active{transform:scale(.97)}
+.upd .prog{margin-top:12px;height:6px;border-radius:3px;background:var(--line);overflow:hidden}
+.upd .prog i{display:block;height:100%;background:var(--ink);transform-origin:left;transform:scaleX(0);transition:transform .3s var(--out)}
+
 @media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 @media (min-width:600px){body{max-width:440px;margin:0 auto}.dock,.sheet{max-width:440px;margin:0 auto}}
 </style>
@@ -258,6 +267,7 @@ section{padding-block:28px 0}
 </header>
 
 <main class="wrap">
+  <section id="updSec" hidden><div class="upd in" id="upd"></div></section>
   <section>
     <div class="s-head">
       <div class="month-nav">
@@ -731,6 +741,31 @@ $("#mPrev").onclick = () => { monthOff--; Bridge.tick(); render(); };
 $("#mNext").onclick = () => { if(monthOff<0){ monthOff++; Bridge.tick(); render(); } };
 $("#addG").onclick = () => { Bridge.tick(); D.banks.length ? openAdd("g") : openSettings(false); };
 $("#addI").onclick = () => { Bridge.tick(); D.banks.length ? openAdd("i") : openSettings(false); };
+
+/* actualización: Android avisa si hay versión nueva en GitHub */
+let UPD = null;
+function paintUpd(state, pct){
+  const sec = $("#updSec"), box = $("#upd");
+  if(!UPD){ sec.hidden = true; return; }
+  sec.hidden = false;
+  const notes = UPD.notes ? `<p>${esc(UPD.notes.length > 160 ? UPD.notes.slice(0,160)+"…" : UPD.notes)}</p>` : "";
+  if(state === "down"){
+    box.innerHTML = `<b>Actualizando a la ${esc(UPD.name)}</b><p class="num">Descargando… ${pct}%</p><div class="prog"><i style="transform:scaleX(${pct/100})"></i></div>`;
+  } else if(state === "perm"){
+    box.innerHTML = `<b>Falta un permiso</b><p>Android necesita que permitas a Bolsillo instalar sus actualizaciones. Actívalo y vuelve a tocar «Actualizar». Solo se pide una vez.</p>
+      <button class="btn" id="updPerm">Abrir ajustes</button><button class="btn" id="updGo" style="background:var(--paper);color:var(--t1)">Actualizar</button>`;
+  } else {
+    box.innerHTML = `<b>Hay una versión nueva · ${esc(UPD.name)}</b>${notes}<button class="btn" id="updGo">Actualizar</button>`;
+  }
+}
+$("#upd").onclick = e => {
+  if(e.target.id === "updGo"){ Bridge.tick(); if(window.Android) Android.installUpdate(); }
+  if(e.target.id === "updPerm"){ Bridge.tick(); if(window.Android) Android.openInstallSettings(); }
+};
+window.onUpdate = info => { const was = !!UPD; UPD = info; if(!!UPD !== was || UPD) paintUpd(); };
+window.onUpdateNeedsPermission = () => paintUpd("perm");
+window.onUpdateProgress = pct => paintUpd("down", pct);
+window.onUpdateError = msg => { paintUpd(); toast(msg); };
 
 /* llamadas desde Android */
 window.onBack = () => { if(openSheet){ if(!mustStay()) hide(); return true; } return false; };

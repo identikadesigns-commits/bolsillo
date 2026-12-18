@@ -166,6 +166,49 @@ public class MainActivity extends Activity {
                     android.net.Uri.parse("package:" + getPackageName()))));
         }
 
+        /* ---------- detectar movimientos desde los avisos de los bancos ---------- */
+        @JavascriptInterface public String detectState() {
+            try {
+                return new JSONObject().put("access", BankListener.hasAccess(MainActivity.this))
+                        .put("on", Store.prefs(MainActivity.this).getBoolean("detect_on", true)).toString();
+            } catch (Exception e) { return "null"; }
+        }
+
+        @JavascriptInterface public void setDetect(boolean on) {
+            Store.prefs(MainActivity.this).edit().putBoolean("detect_on", on).apply();
+        }
+
+        @JavascriptInterface public void openNotifAccess() {
+            runOnUiThread(() -> {
+                Intent i;
+                if (Build.VERSION.SDK_INT >= 30) {
+                    i = new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+                            .putExtra(android.provider.Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                                    new android.content.ComponentName(MainActivity.this, BankListener.class).flattenToString());
+                } else i = new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS");
+                try { startActivity(i); }
+                catch (Exception e) { startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")); }
+            });
+        }
+
+        /** Android 13+ bloquea ese permiso a apps instaladas fuera de Play Store hasta «Permitir ajustes restringidos» (menú ⋮ de aquí). */
+        @JavascriptInterface public void openAppInfo() {
+            runOnUiThread(() -> startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:" + getPackageName()))));
+        }
+
+        @JavascriptInterface public String pending() { return Store.pending(MainActivity.this).toString(); }
+
+        @JavascriptInterface public void dropPending(String id) {
+            Store.dropPending(MainActivity.this, id);
+            FinWidget.refresh(MainActivity.this);
+        }
+
+        @JavascriptInterface public void ignoreApp(String pkg) {
+            Store.ignore(MainActivity.this, pkg);
+            FinWidget.refresh(MainActivity.this);
+        }
+
         @JavascriptInterface public void setReminder(boolean on, int h, int m) {
             Reminder.set(MainActivity.this, on, h, m);
             if (on && Build.VERSION.SDK_INT >= 33

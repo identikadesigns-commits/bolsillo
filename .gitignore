@@ -10,3 +10,7 @@ firma/
 *.jks
 *.keystore
 keystore.properties
+
+# Proyecto del video de presentación (no se publica)
+video/
+video-vertical/

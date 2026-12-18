@@ -23,6 +23,68 @@ final class Store {
 
     static void save(Context c, String json) { prefs(c).edit().putString("data", json).apply(); }
 
+    /* ---------- avisos de bancos por confirmar ----------
+       Aparte de "data" a propósito: el servicio escribe aquí en segundo plano y la app (que guarda "data" entera)
+       nunca lo pisa. Forma: [{id, pkg, app, title, text, ts, a}] — a = monto leído por el filtro grueso. */
+    private static final Object LOCK = new Object();
+    private static final long DAY = 86400000L;
+
+    static JSONArray pending(Context c) {
+        try { return new JSONArray(prefs(c).getString("pending", "[]")); } catch (Exception e) { return new JSONArray(); }
+    }
+
+    static int pendingCount(Context c) { return pending(c).length(); }
+
+    /** Guarda un aviso; false si ya estaba (mismo texto, o mismo monto que llegó por SMS y por la app). */
+    static boolean addPending(Context c, String pkg, String app, String title, String text, long ts, long amount) {
+        synchronized (LOCK) {
+            try {
+                JSONArray old = pending(c), out = new JSONArray();
+                for (int i = 0; i < old.length(); i++) {
+                    JSONObject x = old.getJSONObject(i);
+                    long dt = Math.abs(ts - x.optLong("ts"));
+                    if (dt < 10 * 60000L && text.equals(x.optString("text"))) return false;
+                    if (dt < 3 * 60000L && amount == x.optLong("a") && !pkg.equals(x.optString("pkg"))) return false;
+                    if (ts - x.optLong("ts") < 14 * DAY) out.put(x); // lo que lleva 2 semanas sin confirmar se olvida
+                }
+                while (out.length() >= 40) out.remove(0);
+                out.put(new JSONObject().put("id", Long.toString(ts, 36) + Integer.toString(Math.abs(text.hashCode()) % 1296, 36))
+                        .put("pkg", pkg).put("app", app).put("title", title).put("text", text).put("ts", ts).put("a", amount));
+                prefs(c).edit().putString("pending", out.toString()).apply();
+                return true;
+            } catch (Exception e) { return false; }
+        }
+    }
+
+    static void dropPending(Context c, String id) {
+        synchronized (LOCK) {
+            JSONArray old = pending(c), out = new JSONArray();
+            for (int i = 0; i < old.length(); i++) {
+                JSONObject x = old.optJSONObject(i);
+                if (x != null && !id.equals(x.optString("id"))) out.put(x);
+            }
+            prefs(c).edit().putString("pending", out.toString()).apply();
+        }
+    }
+
+    /** Apps cuyos avisos la persona pidió no volver a leer. */
+    static boolean isIgnored(Context c, String pkg) {
+        return prefs(c).getString("ignored", "").contains("|" + pkg + "|");
+    }
+
+    static void ignore(Context c, String pkg) {
+        synchronized (LOCK) {
+            String s = prefs(c).getString("ignored", "|");
+            if (!s.contains("|" + pkg + "|")) prefs(c).edit().putString("ignored", s + pkg + "|").apply();
+            JSONArray old = pending(c), out = new JSONArray();
+            for (int i = 0; i < old.length(); i++) {
+                JSONObject x = old.optJSONObject(i);
+                if (x != null && !pkg.equals(x.optString("pkg"))) out.put(x);
+            }
+            prefs(c).edit().putString("pending", out.toString()).apply();
+        }
+    }
+
     static final String[] MES = {"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"};
     static final Map<String, String> CAT = new HashMap<>();
     static {

@@ -247,6 +247,27 @@ section{padding-block:28px 0}
 .upd .prog{margin-top:12px;height:6px;border-radius:3px;background:var(--line);overflow:hidden}
 .upd .prog i{display:block;height:100%;background:var(--ink);transform-origin:left;transform:scaleX(0);transition:transform .3s var(--out)}
 
+/* por confirmar (avisos de bancos) — misma tarjeta con borde de tinta que la actualización: pide una acción */
+.pend{background:var(--card);border-radius:16px;padding:4px 12px;box-shadow:inset 0 0 0 2px var(--ink)}
+.prow{display:grid;grid-template-columns:36px 1fr auto 36px;gap:0 8px;align-items:center;padding:12px 0}
+.prow + .prow{box-shadow:inset 0 1px 0 var(--line)}
+.prow .sgn{width:36px;height:36px;border-radius:12px;display:grid;place-items:center;font-size:20px;font-weight:500;background:var(--ink);color:#fff}
+.prow .sgn.inc{background:var(--lime);color:var(--lime-ink)}
+.prow .am{font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prow .meta{font-size:12px;color:var(--t3);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prow .src{grid-column:2/5;margin-top:6px;font-size:12px;line-height:16px;color:var(--t2);background:var(--paper);border-radius:8px;padding:6px 8px;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.prow .ok{height:36px;padding:0 14px;border-radius:12px;background:var(--ink);color:#fff;font-size:14px;font-weight:700;transition:transform .2s var(--out)}
+.prow .ok:active{transform:scale(.95)}
+.prow.out{animation:out .35s var(--out) forwards}
+.dhelp{font-size:13px;line-height:20px;color:var(--t2);padding:12px 0;box-shadow:inset 0 -1px 0 var(--line)}
+.dhelp ol{padding-left:20px;margin-top:6px}
+.dhelp li{margin-top:4px}
+.dhelp b{color:var(--t1)}
+.dbtns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.dbtn{height:40px;padding:0 14px;border-radius:12px;background:var(--ink);color:#fff;font-size:14px;font-weight:700}
+.dbtn.ghost{background:var(--paper);color:var(--t1)}
+
 @media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 @media (min-width:600px){body{max-width:440px;margin:0 auto}.dock,.sheet{max-width:440px;margin:0 auto}}
 </style>
@@ -268,6 +289,10 @@ section{padding-block:28px 0}
 
 <main class="wrap">
   <section id="updSec" hidden><div class="upd in" id="upd"></div></section>
+  <section id="pendSec" hidden>
+    <div class="s-head"><div class="s-title">Por confirmar</div><div class="s-side" id="pendSide"></div></div>
+    <div class="pend" id="pend"></div>
+  </section>
   <section>
     <div class="s-head">
       <div class="month-nav">
@@ -347,6 +372,9 @@ section{padding-block:28px 0}
       <div class="lbl" style="margin-top:24px"><span>Recordatorio</span></div>
       <div class="opt"><div>Avisarme si no registré nada<small>Una notificación al día, solo si ese día no anotaste nada</small></div><button class="tog" id="remTog" aria-label="Recordatorio"></button></div>
       <div class="opt"><div>Hora del aviso</div><input type="time" class="timein" id="remTime" value="20:30"></div>
+      <div class="lbl" style="margin-top:24px"><span>Detectar movimientos</span></div>
+      <div class="opt" id="detRow"><div>Leer los avisos de tus bancos<small id="detSub"></small></div><button class="tog" id="detTog" aria-label="Detectar movimientos"></button></div>
+      <div class="dhelp" id="detHelp"></div>
     </div>
     <button class="save" id="setDone" style="margin-top:24px">Listo</button>
     <button class="demo" id="demoBtn" hidden>Cargar datos de ejemplo (solo simulador)</button>
@@ -355,6 +383,56 @@ section{padding-block:28px 0}
 
 <div class="toast" id="toast"><span class="ck">✓</span><span id="toastTxt"></span></div>
 
+<script>
+/*DETECT-START*/
+/* Lee el aviso de un banco (notificación en Android; SMS o correo en iPhone) y saca tipo, monto y con quién.
+   Devuelve null si no parece un movimiento. Este bloque se copia tal cual al script de iPhone (ios/build_ios.py)
+   y lo prueba test/detect.test.mjs: si cambias las reglas, agrega el caso a la prueba. */
+const DETECT = (() => {
+  const norm = s => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const NO = /(clave|codigo de (verificacion|seguridad|confirmacion)|\botp\b|descuento|promo|oferta|gana hasta|ganate|te regalamos|cupon|sorteo|participa|cashback de hasta|hasta el \d+%)/;
+  const INC = /(recibiste|recibid[oa]|te (enviaron|transfirieron|consignaron|pagaron|llego|llegaron|abonaron|devolvieron)|\babono\b|abonamos|consignacion|deposito|ingreso a tu|te entro|reembolso|devolucion)/;
+  const EXP = /(enviaste|pagaste|compraste|\bcompra\b|transferiste|retiraste|\bretiro\b|debito|debitamos|se desconto|descontamos|\bpago (a|de|en|por|exitoso|realizado|aprobado)|realizaste (un|una)|transferencia (a|por|de|exitosa|enviada|realizada)|enviado a|\bcobro\b)/;
+  const AMT = /(?:\$|\bcop\b)\s?(\d{1,3}(?:[.,\u00a0 ]\d{3})+|\d+)(?:[.,](\d{1,2}))?(?!\d)/gi;
+  function amount(text){
+    let m;
+    AMT.lastIndex = 0;
+    while((m = AMT.exec(text))){
+      const before = norm(text.slice(Math.max(0, m.index - 22), m.index));
+      const v = +m[1].replace(/[.,\u00a0 ]/g, "");
+      if(!(v > 0) || /(saldo|disponible|cupo)/.test(before)) continue; // el saldo no es el movimiento
+      return v;
+    }
+    return null;
+  }
+  function who(text){
+    const m = text.match(/\b(?:en|a|de|desde)\s+([A-ZÁÉÍÓÚÑ0-9][A-ZÁÉÍÓÚÑa-záéíóúñ0-9*&.'\- ]{1,32}?)(?=\s*[.,;:(]|\s+(?:por|el|la|con|desde|hoy|ref|referencia|a las|en)\b|$)/);
+    if(!m) return "";
+    let s = m[1].replace(/\s+/g, " ").trim();
+    if(/^\d+$/.test(s) || /^(tu|su|la|el)\b/i.test(s)) return "";
+    if(s === s.toUpperCase()) s = s.toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase());
+    return s.slice(0, 30);
+  }
+  function parse(raw){
+    const text = String(raw || "").replace(/\s+/g, " ").trim(), low = norm(text);
+    if(!text || NO.test(low)) return null;
+    const t = INC.test(low) ? "i" : EXP.test(low) ? "g" : null;
+    if(!t) return null;
+    const a = amount(text);
+    if(!a) return null;
+    return {t, a, who: who(text)};
+  }
+  /* el banco de la persona cuyo nombre aparece en el aviso (o en el nombre de la app) */
+  function bank(p, banks){
+    const hay = norm([p.app, p.title, p.text].join(" "));
+    let hit = null;
+    for(const b of banks || []){ const n = norm(b.name).trim(); if(n.length >= 3 && hay.includes(n) && (!hit || n.length > norm(hit.name).length)) hit = b; }
+    return hit;
+  }
+  return {parse, bank};
+})();
+/*DETECT-END*/
+</script>
 <script>
 "use strict";
 /* ---------- puente nativo (o simulador) ---------- */
@@ -372,7 +450,17 @@ const Bridge = {
   launch(){ if(IOS){ const m = SC.mode || ""; SC.mode = ""; return m; } return window.Android ? Android.launchMode() : ""; },
   tick(){ if(window.Android) Android.haptic(); else if(navigator.vibrate) navigator.vibrate(6); },
   getRem(){ try{ if(IOS) return SC.rem || null; return JSON.parse(window.Android ? Android.getReminder() : localStorage.getItem("bolsillo_rem") || "null"); }catch(e){ return null; } },
-  setRem(on,h,m){ if(IOS){ SC.rem = {on,h,m}; SC_send({k:"rem", v:JSON.stringify({on,h,m})}); } else if(window.Android) Android.setReminder(on,h,m); else try{ localStorage.setItem("bolsillo_rem", JSON.stringify({on,h,m})); }catch(e){} }
+  setRem(on,h,m){ if(IOS){ SC.rem = {on,h,m}; SC_send({k:"rem", v:JSON.stringify({on,h,m})}); } else if(window.Android) Android.setReminder(on,h,m); else try{ localStorage.setItem("bolsillo_rem", JSON.stringify({on,h,m})); }catch(e){} },
+  /* avisos de bancos por confirmar: Android los guarda desde BankListener; iPhone, desde Atajos (bolsillo-pendientes.json) */
+  pending(){ try{ if(IOS) return SC.pending || []; return JSON.parse(window.Android ? Android.pending() : localStorage.getItem("bolsillo_pend") || "[]") || []; }catch(e){ return []; } },
+  dropPending(id){
+    if(IOS){ SC.pending = (SC.pending||[]).filter(p=>p.id!==id); SC_send({k:"pend", v:JSON.stringify(SC.pending)}); }
+    else if(window.Android) Android.dropPending(id);
+    else try{ localStorage.setItem("bolsillo_pend", JSON.stringify(this.pending().filter(p=>p.id!==id))); }catch(e){}
+  },
+  ignoreApp(pkg){ if(window.Android) Android.ignoreApp(pkg); },
+  detect(){ try{ if(IOS) return {ios:true}; if(window.Android) return JSON.parse(Android.detectState()); return {access:true, on:localStorage.getItem("bolsillo_det")!=="0", sim:true}; }catch(e){ return {access:false,on:false}; } },
+  setDetect(on){ if(window.Android) Android.setDetect(on); else try{ localStorage.setItem("bolsillo_det", on?"1":"0"); }catch(e){} }
 };
 
 /* ---------- catálogo ---------- */
@@ -449,6 +537,7 @@ const sum = list => list.reduce((t,x)=>t+x.a,0);
 
 /* ---------- render ---------- */
 function render(){
+  paintPend();
   const now = new Date(), today = iso(now);
   $("#todayTxt").textContent = DIA[now.getDay()] + " " + now.getDate() + " " + MES[now.getMonth()].slice(0,3);
 
@@ -578,9 +667,9 @@ document.querySelectorAll(".sheet").forEach(sh=>{
 });
 
 /* ---------- agregar / editar ---------- */
-const A = {t:"g", amt:"", cat:null, bank:null, date:null, edit:null};
+const A = {t:"g", amt:"", cat:null, bank:null, date:null, edit:null, pend:null};
 function openAdd(t, tx){
-  A.t = t; A.edit = tx || null;
+  A.t = t; A.edit = tx || null; A.pend = null;
   A.amt = tx ? String(tx.a) : ""; A.cat = tx ? tx.c : null;
   A.bank = tx ? tx.b : (D.lastBank && D.banks.some(b=>b.id===D.lastBank) ? D.lastBank : (D.banks[0]||{}).id || null);
   A.date = tx ? tx.d : iso(new Date());
@@ -646,6 +735,7 @@ $("#save").onclick = () => {
   if(A.edit){ Object.assign(A.edit, {t:A.t, a, c:A.cat, b:A.bank, d:A.date, n:$("#note").value.trim()}); id = A.edit.id; }
   else { id = uid(); D.tx.push({id, t:A.t, a, c:A.cat, b:A.bank, d:A.date, n:$("#note").value.trim(), ts:Date.now()}); }
   if(A.bank) D.lastBank = A.bank;
+  if(A.pend){ Bridge.dropPending(A.pend); A.pend = null; }
   persist(); Bridge.tick(); hide();
   const now = new Date(), dd = parse(A.date);
   monthOff = (dd.getFullYear()-now.getFullYear())*12 + dd.getMonth()-now.getMonth();
@@ -662,14 +752,113 @@ $("#del").onclick = () => {
 $("#txs").onclick = e => { const b = e.target.closest(".tx"); if(!b) return; const x = D.tx.find(t=>t.id===b.dataset.id); if(x){ Bridge.tick(); openAdd(x.t, x); } };
 
 /* aviso con deshacer */
-let toastT, undoTx = null;
+let toastT, undoTx = null, toastFn = null;
 function toast(msg, undo, tx){
-  const t = $("#toast"); undoTx = undo ? tx : null;
+  const t = $("#toast"); undoTx = undo ? tx : null; toastFn = null;
   $("#toastTxt").innerHTML = esc(msg) + (undo ? ' · <b style="color:var(--lime)">Deshacer</b>' : "");
   t.style.pointerEvents = undo ? "auto" : "none";
   t.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(()=>{t.classList.remove("show"); undoTx=null;}, undo?4000:2200);
 }
-$("#toast").onclick = () => { if(!undoTx) return; D.tx.push(undoTx); undoTx=null; persist(); render(); $("#toast").classList.remove("show"); };
+/* aviso con una acción propia (p. ej. «No leer más avisos de esta app») */
+function toastAct(msg, label, fn){
+  const t = $("#toast"); undoTx = null; toastFn = fn;
+  $("#toastTxt").innerHTML = esc(msg) + ' · <b style="color:var(--lime)">' + esc(label) + '</b>';
+  t.style.pointerEvents = "auto";
+  t.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(()=>{t.classList.remove("show"); toastFn=null;}, 4500);
+}
+$("#toast").onclick = () => {
+  if(toastFn){ const f = toastFn; toastFn = null; $("#toast").classList.remove("show"); f(); return; }
+  if(!undoTx) return; D.tx.push(undoTx); undoTx=null; persist(); render(); $("#toast").classList.remove("show"); };
+
+/* ---------- por confirmar: avisos de bancos leídos por el teléfono ---------- */
+let PEND = [];
+function ago(ts){
+  const m = Math.round((Date.now()-ts)/60000);
+  if(m < 1) return "ahora"; if(m < 60) return "hace " + m + " min";
+  const h = Math.round(m/60); if(h < 24) return "hace " + h + " h";
+  const d = new Date(ts); return d.getDate() + " " + MES[d.getMonth()].slice(0,3);
+}
+function loadPend(){
+  const raw = Bridge.pending();
+  PEND = [];
+  for(const p of raw){
+    const m = DETECT.parse((p.title||"") + " " + (p.text||""));
+    if(!m){ Bridge.dropPending(p.id); continue; } // el filtro grueso lo guardó pero no es un movimiento
+    PEND.push(Object.assign({}, p, {m, bk: DETECT.bank(p, D.banks)}));
+  }
+  PEND.sort((a,b)=>b.ts-a.ts);
+}
+function paintPend(){
+  loadPend();
+  const sec = $("#pendSec");
+  sec.hidden = !PEND.length || !D.banks.length;
+  if(sec.hidden) return;
+  $("#pendSide").textContent = PEND.length === 1 ? "1 aviso de tu banco" : PEND.length + " avisos de tus bancos";
+  $("#pend").innerHTML = PEND.map((p,i)=>{
+    const inc = p.m.t === "i";
+    return `<div class="prow in" style="animation-delay:${i*40}ms" data-id="${esc(p.id)}">
+      <div class="sgn ${inc?"inc":""}">${inc?"+":"−"}</div>
+      <div style="min-width:0"><div class="am num">${inc?"+ ":"− "}${money(p.m.a)}</div>
+        <div class="meta">${p.m.who?esc(p.m.who)+" · ":""}${esc(p.bk ? p.bk.name : (p.app || "Aviso"))} · ${ago(p.ts)}</div></div>
+      <button class="ok" data-ok>Anotar</button>
+      <button class="x" data-no aria-label="Descartar"><svg class="i" viewBox="0 0 24 24" style="width:18px;height:18px"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <div class="src">${esc(((p.title||"") + " · " + (p.text||"")).replace(/^ · /, ""))}</div>
+    </div>`; }).join("");
+}
+$("#pend").onclick = e => {
+  const row = e.target.closest(".prow"); if(!row) return;
+  const p = PEND.find(x=>x.id===row.dataset.id); if(!p) return;
+  Bridge.tick();
+  if(e.target.closest("[data-ok]")){
+    openAdd(p.m.t);
+    A.pend = p.id; A.amt = String(p.m.a); A.date = iso(new Date(p.ts)) > iso(new Date()) ? iso(new Date()) : iso(new Date(p.ts));
+    if(p.bk) A.bank = p.bk.id;
+    $("#note").value = p.m.who || "";
+    paintAdd();
+  } else if(e.target.closest("[data-no]")){
+    row.classList.add("out");
+    setTimeout(()=>{ Bridge.dropPending(p.id); paintPend();
+      if(window.Android && p.pkg && !p.bk) toastAct("Descartado", "No leer " + (p.app || "esta app"), ()=>{ Bridge.ignoreApp(p.pkg); paintPend(); toast("Ya no leo avisos de " + (p.app || "esa app")); });
+      else toast("Descartado");
+    }, 300);
+  }
+};
+
+/* ajustes: detectar movimientos */
+function paintDetect(){
+  const st = Bridge.detect(), tog = $("#detTog"), help = $("#detHelp"), sub = $("#detSub");
+  if(st.ios){
+    $("#detRow").hidden = true;
+    help.innerHTML = `En iPhone las apps no pueden leer los avisos de otras apps, pero sí los <b>SMS y correos</b> que te manda el banco, con una automatización de Atajos:
+      <ol><li>Atajos → <b>Automatización</b> → <b>+</b> → <b>Mensaje</b>.</li>
+      <li>En «El mensaje contiene» escribe el nombre de tu banco (p. ej. <b>Bancolombia</b>) y elige <b>Ejecutar inmediatamente</b>.</li>
+      <li>Acción: <b>Scriptable › Run Script</b> → <b>Bolsillo</b>. En <b>Parameter</b> pon la variable <b>Mensaje</b> y apaga <b>Run In App</b>.</li>
+      <li>Repite por cada banco. Para correos, usa la automatización <b>Correo</b>.</li></ol>
+      Lo que llegue aparece aquí en «Por confirmar». Nada se anota solo.`;
+    return;
+  }
+  $("#detRow").hidden = false;
+  tog.classList.toggle("on", !!(st.access && st.on));
+  if(!st.access){
+    sub.textContent = "Necesita un permiso de Android";
+    help.innerHTML = `Bolsillo lee los avisos de tus bancos y te deja cada movimiento en «Por confirmar»: tú eliges la categoría y guardas. Solo guarda avisos con un monto; <b>nada sale del teléfono</b>.
+      <div class="dbtns"><button class="dbtn" id="detGrant">Dar acceso</button><button class="dbtn ghost" id="detInfo">Abrir info de la app</button></div>
+      <div style="margin-top:8px">Si el permiso aparece gris o bloqueado: <b>info de la app → menú ⋮ → «Permitir ajustes restringidos»</b>, y vuelve a «Dar acceso».</div>`;
+  } else {
+    sub.textContent = st.on ? "Activado" : "En pausa";
+    help.innerHTML = st.on ? `Cuando tu banco te avise de un pago, compra o transferencia, aparecerá en «Por confirmar». Nada se anota solo. Las transferencias entre tus propias cuentas aparecen dos veces (salida y entrada): descarta una.`
+      : `En pausa: no se leen avisos. El permiso sigue dado; puedes quitarlo en los ajustes de Android.`;
+  }
+}
+$("#detTog").onclick = () => {
+  const st = Bridge.detect(); Bridge.tick();
+  if(!st.access){ if(window.Android) Android.openNotifAccess(); return; }
+  Bridge.setDetect(!st.on); paintDetect();
+};
+$("#detHelp").onclick = e => {
+  if(e.target.id === "detGrant"){ Bridge.tick(); if(window.Android) Android.openNotifAccess(); }
+  if(e.target.id === "detInfo"){ Bridge.tick(); if(window.Android) Android.openAppInfo(); }
+};
 
 /* ---------- ajustes / bancos ---------- */
 let swSel = SWATCH[1];
@@ -682,7 +871,7 @@ function openSettings(fromAdd){
   const r = Bridge.getRem() || {on:true,h:20,m:30};
   $("#remTog").classList.toggle("on", !!r.on); $("#remTime").value = pad(r.h)+":"+pad(r.m);
   openSettings.back = fromAdd ? {...A} : null;
-  paintBanks(); show($("#setSheet"));
+  paintBanks(); paintDetect(); show($("#setSheet"));
 }
 function paintBanks(){
   $("#swatches").innerHTML = SWATCH.map(c=>`<button class="sw ${c===swSel?"on":""}" data-c="${c}" style="background:${c}" aria-label="Color"></button>`).join("");
@@ -733,6 +922,11 @@ $("#demoBtn").onclick = () => {
     if(d.getDate()===15 || d.getDate()===30) D.tx.push({id:uid(),t:"i",a:1850000,c:"salario",b:D.banks[Math.min(1,D.banks.length-1)].id,d:k,n:"Quincena",ts:Date.now()});
     if(Math.random()<.06) D.tx.push({id:uid(),t:"i",a:Math.round((40000+Math.random()*200000)/1000)*1000,c:"ventas",b:D.banks[0].id,d:k,n:"Venta",ts:Date.now()});
   }
+  try{ const t0 = Date.now(); localStorage.setItem("bolsillo_pend", JSON.stringify([
+    {id:"p1",pkg:"demo.nequi",app:"Nequi",title:"Nequi",text:"Enviaste $50.000 a JUAN PEREZ",ts:t0-6*60000,a:50000},
+    {id:"p2",pkg:"demo.sms",app:"Mensajes",title:"891333",text:"Bancolombia: Compraste $23.900,00 en TIENDA D1 con tu T.Deb *1234.",ts:t0-95*60000,a:23900},
+    {id:"p3",pkg:"demo.nequi",app:"Nequi",title:"¡Te llegó plata!",text:"Recibiste $120.000 de MARIA GOMEZ",ts:t0-26*3600000,a:120000},
+    {id:"p4",pkg:"demo.promo",app:"Tienda",title:"Promo",text:"Gana hasta $50.000 de descuento",ts:t0,a:50000}])); }catch(e){}
   persist(); hide(); setTimeout(()=>{ firstPaint=true; Object.keys(shown).forEach(k=>delete shown[k]); render(); }, 250);
 };
 
@@ -769,9 +963,10 @@ window.onUpdateError = msg => { paintUpd(); toast(msg); };
 
 /* llamadas desde Android */
 window.onBack = () => { if(openSheet){ if(!mustStay()) hide(); return true; } return false; };
-window.refresh = () => { const fresh = Bridge.load(); if(fresh) D = fresh; render(); };
+window.refresh = () => { const fresh = Bridge.load(); if(fresh) D = fresh; render(); if(openSheet && openSheet.id==="setSheet") paintDetect(); };
 window.launch = mode => {
   if(!D.banks.length){ if(!openSheet) openSettings(false); return; }
+  if(mode==="pend"){ if(openSheet) hide(); paintPend(); const sec = $("#pendSec"); if(!sec.hidden) setTimeout(()=>sec.scrollIntoView({behavior:"smooth", block:"start"}), 120); return; }
   if(mode==="gasto" || mode==="ingreso"){ const wait = openSheet ? 300 : 0; if(openSheet) hide(); setTimeout(()=>openAdd(mode==="gasto"?"g":"i"), wait); }
 };
 

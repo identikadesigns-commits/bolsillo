@@ -55,7 +55,15 @@ public class FinWidget extends AppWidgetProvider {
             if (s.ingresos > 0) info += "  ·  Ingresos " + Store.money(s.ingresos);
             if (s.topCat != null) info += "  ·  Más en " + s.topCat;
         }
-        v.setTextViewText(R.id.w_info, info);
+        // Avisos de bancos por confirmar: ocupan la línea de info y el toque lleva directo a confirmarlos.
+        int pend = Store.pendingCount(c);
+        if (pend > 0 && s.hasBanks) {
+            String k = "● " + pend + (pend == 1 ? " movimiento por confirmar" : " movimientos por confirmar");
+            SpannableString t = new SpannableString(k);
+            t.setSpan(new ForegroundColorSpan(0xFFC8F03C), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            t.setSpan(new ForegroundColorSpan(0xFFFFFFFF), 2, k.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            v.setTextViewText(R.id.w_info, t);
+        } else v.setTextViewText(R.id.w_info, info);
         // "Te queda": ingresos del mes menos gastos del mes (lo mismo que muestra la app).
         if (s.hasBanks && (s.mes > 0 || s.ingresos > 0)) {
             long left = s.ingresos - s.mes;
@@ -71,7 +79,7 @@ public class FinWidget extends AppWidgetProvider {
             v.setViewVisibility(R.id.w_left, View.GONE);
         }
         v.setImageViewBitmap(R.id.w_bars, bars(c, s));
-        v.setOnClickPendingIntent(R.id.w_root, open(c, "", 1));
+        v.setOnClickPendingIntent(R.id.w_root, open(c, pend > 0 ? "pend" : "", 1));
         v.setOnClickPendingIntent(R.id.w_add_g, open(c, "gasto", 2));
         v.setOnClickPendingIntent(R.id.w_add_i, open(c, "ingreso", 3));
         return v;

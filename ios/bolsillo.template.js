@@ -7,6 +7,9 @@ const VERSION = __VERSION__;
 const RAW = "https://raw.githubusercontent.com/identikadesigns-commits/bolsillo/main/";
 const HTML = __HTML__;
 
+/* El mismo lector de avisos de bancos que usa la app (bloque DETECT de app.html, copiado por build_ios.py). */
+__DETECT__
+
 const INK = "#111318", LIME = "#C8F03C", GREY = "#A3A9B5", DIM = "#6C7280";
 const MES = ["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"];
 const CAT = {comida:"Comida",mercado:"Mercado",transporte:"Transporte",hogar:"Hogar",servicios:"Servicios",salud:"Salud",ocio:"Ocio",compras:"Compras",otros:"Otros"};
@@ -18,6 +21,7 @@ try { fm = FileManager.iCloud(); fm.documentsDirectory(); } catch (e) { fm = Fil
 const DIR = fm.documentsDirectory();
 const DATA = fm.joinPath(DIR, "bolsillo-datos.json");
 const REM = fm.joinPath(DIR, "bolsillo-aviso.json");
+const PEND = fm.joinPath(DIR, "bolsillo-pendientes.json"); // avisos de bancos por confirmar (llegan desde Atajos)
 
 async function readJSON(path, fallback) {
   try {
@@ -82,6 +86,37 @@ function runURL(mode) {
   return "scriptable:///run/" + encodeURIComponent(Script.name()) + (mode ? "?mode=" + mode : "");
 }
 
+/* ---------- avisos del banco que llegan desde Atajos (SMS o correo) ----------
+   Automatización: Mensaje/Correo que contiene «<banco>» → Scriptable · Run Script «Bolsillo» con Parameter = el mensaje.
+   Solo se guarda si parece un movimiento; nada se anota sin que la persona lo confirme en la app. */
+async function addPending(raw) {
+  const text = String(raw || "").replace(/\s+/g, " ").trim().slice(0, 600);
+  const m = DETECT.parse(text);
+  if (!m) return "Bolsillo: no parece un movimiento, no guardé nada.";
+  const now = Date.now();
+  let list = (await readJSON(PEND, [])).filter(p => now - p.ts < 14 * 86400000);
+  if (list.some(p => p.text === text && now - p.ts < 10 * 60000)) return "Bolsillo: ese aviso ya estaba.";
+  list.push({ id: now.toString(36) + Math.random().toString(36).slice(2, 5), pkg: "atajos", app: "Mensaje", title: "", text, ts: now, a: m.a });
+  if (list.length > 40) list = list.slice(-40);
+  fm.writeString(PEND, JSON.stringify(list));
+  const label = (m.t === "i" ? "+ " : "− ") + money(m.a);
+  try {
+    const n = new Notification();
+    n.title = "Bolsillo · " + label + " por confirmar";
+    n.body = (m.who ? m.who + " · " : "") + "Toca para elegir la categoría y guardarlo.";
+    n.openURL = runURL("pend");
+    await n.schedule();
+  } catch (e) {}
+  return "Bolsillo: " + label + " por confirmar";
+}
+
+function shortcutText() {
+  const p = args.shortcutParameter;
+  if (p !== undefined && p !== null && p !== "") return typeof p === "string" ? p : JSON.stringify(p);
+  if (args.plainTexts && args.plainTexts.length) return args.plainTexts.join(" ");
+  return null;
+}
+
 /* ---------- widget ---------- */
 function bars(s, w, h) {
   const dc = new DrawContext();
@@ -130,13 +165,13 @@ function leftLine(stack, s, size) {
   return true;
 }
 
-function buildWidget(D, family) {
+function buildWidget(D, family, np) {
   const s = summary(D);
   const w = new ListWidget();
   w.backgroundColor = new Color(INK);
   w.setPadding(14, 16, 14, 16);
   w.refreshAfterDate = new Date(Date.now() + 15 * 60000);
-  w.url = runURL(family === "small" ? "gasto" : "");
+  w.url = runURL(np ? "pend" : family === "small" ? "gasto" : "");
 
   if (family === "small") {
     text(w, s.label.replace("Quincena · ", ""), 12, GREY);
@@ -146,7 +181,8 @@ function buildWidget(D, family) {
     w.addSpacer();
     const img = w.addImage(bars(s, 130, 34)); img.imageSize = new Size(130, 34);
     w.addSpacer(6);
-    if (!leftLine(w, s, 11)) text(w, s.hasBanks ? "Nada este mes todavía" : "Toca para empezar", 11, GREY);
+    if (np && s.hasBanks) text(w, "● " + np + " por confirmar", 11, LIME, "medium");
+    else if (!leftLine(w, s, 11)) text(w, s.hasBanks ? "Nada este mes todavía" : "Toca para empezar", 11, GREY);
     else { w.addSpacer(1); text(w, "Mes " + money(s.mes), 11, GREY); }
     return w;
   }
@@ -163,7 +199,8 @@ function buildWidget(D, family) {
   else if (!s.mes && !s.inc) info = "Nada este mes todavía";
   else if (family === "large") info = "Mes " + money(s.mes) + (s.inc ? "  ·  Ingresos " + money(s.inc) : "");
   else info = "Mes " + money(s.mes) + (s.cats.length ? "  ·  Más en " + s.cats[0][0] : "");
-  text(left, info, 12, GREY);
+  if (np && s.hasBanks) text(left, "● " + np + (np === 1 ? " movimiento por confirmar" : " movimientos por confirmar"), 12, LIME, "medium");
+  else text(left, info, 12, GREY);
   top.addSpacer();
   const img = top.addImage(bars(s, 96, 52)); img.imageSize = new Size(96, 52);
 
@@ -192,9 +229,9 @@ function buildWidget(D, family) {
 /* ---------- la app (la misma interfaz que en Android) ---------- */
 const sleep = ms => new Promise(r => Timer.schedule(ms, false, r));
 
-async function openApp(D, rem, mode) {
+async function openApp(D, rem, mode, pending) {
   const wv = new WebView();
-  const init = JSON.stringify({ data: D, rem, mode }).replace(/</g, "\\u003c");
+  const init = JSON.stringify({ data: D, rem, mode, pending }).replace(/</g, "\\u003c");
   const page = HTML.split("<head>").join("<head><script>window.SC=" + init + ";</script>");
   await wv.loadHTML(page);
   let open = true;
@@ -208,6 +245,7 @@ async function openApp(D, rem, mode) {
     for (const msg of JSON.parse(out)) {
       if (msg.k === "save") { writeText(DATA, msg.v); D = JSON.parse(msg.v); await scheduleReminder(D, rem); }
       if (msg.k === "rem") { writeText(REM, msg.v); rem = JSON.parse(msg.v); await scheduleReminder(D, rem); }
+      if (msg.k === "pend") fm.writeString(PEND, msg.v);
     }
   };
   let fails = 0, warned = false;
@@ -253,14 +291,20 @@ async function checkUpdate(minHours) {
 let D = await readJSON(DATA, { v: 1, banks: [], tx: [], lastBank: null });
 let rem = await readJSON(REM, { on: true, h: 20, m: 30 });
 
+let pending = await readJSON(PEND, []);
+const fromShortcut = config.runsInWidget ? null : shortcutText();
+
 if (config.runsInWidget) {
   await scheduleReminder(D, rem);
-  Script.setWidget(buildWidget(D, config.widgetFamily || "medium"));
+  Script.setWidget(buildWidget(D, config.widgetFamily || "medium", pending.length));
   await checkUpdate(12);
+} else if (fromShortcut !== null) {
+  // llamado desde una automatización de Atajos: guardar el aviso y terminar, sin abrir nada
+  Script.setShortcutOutput(await addPending(fromShortcut));
 } else {
   const mode = (args.queryParameters && args.queryParameters.mode) || "";
   const upd = checkUpdate(0); // en paralelo: no retrasa la apertura; la versión nueva se usa la próxima vez
-  try { await openApp(D, rem, mode); }
+  try { await openApp(D, rem, mode, pending); }
   catch (e) { const a = new Alert(); a.title = "Bolsillo no pudo abrirse"; a.message = String(e) + "\n\nVersión " + VERSION; a.addAction("OK"); await a.present(); }
   await upd; // que una actualización a medio descargar termine antes de cerrar
 }

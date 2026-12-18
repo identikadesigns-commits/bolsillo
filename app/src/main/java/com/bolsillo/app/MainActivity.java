@@ -1,0 +1,130 @@
+package com.bolsillo.app;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.app.NotificationManager;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.HapticFeedbackConstants;
+import android.view.View;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+import org.json.JSONObject;
+
+/** Pantalla única: la interfaz es app.html (animaciones CSS) dentro de un WebView, sin internet. */
+public class MainActivity extends Activity {
+    private WebView web;
+    private boolean loaded = false;
+    private String pendingMode = "";
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        pendingMode = modeOf(getIntent());
+
+        web = new WebView(this);
+        web.setBackgroundColor(0xFFF5F6F7);
+        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        web.setVerticalScrollBarEnabled(false);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setTextZoom(100); // el diseño está medido; que el tamaño de letra del sistema no lo rompa
+        web.addJavascriptInterface(new Bridge(), "Android");
+        web.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView v, String url) { loaded = true; }
+            @Override public boolean shouldOverrideUrlLoading(WebView v, android.webkit.WebResourceRequest r) { return true; }
+        });
+        web.loadUrl("file:///android_asset/app.html");
+        setContentView(web);
+
+        Reminder.schedule(this);
+        if (Build.VERSION.SDK_INT >= 33 && Reminder.enabled(this)
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                && !Store.prefs(this).getBoolean("asked_notif", false)) {
+            Store.prefs(this).edit().putBoolean("asked_notif", true).apply();
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
+        }
+    }
+
+    private static String modeOf(Intent i) {
+        String m = i == null ? null : i.getStringExtra("mode");
+        return m == null ? "" : m;
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        String m = modeOf(i);
+        getSystemService(NotificationManager.class).cancel(Reminder.NOTIF_ID);
+        if (!m.isEmpty() && loaded) web.evaluateJavascript("window.launch&&launch('" + m + "')", null);
+        else if (!m.isEmpty()) pendingMode = m;
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // Si el día cambió con la app abierta en segundo plano, recalcular.
+        if (loaded) web.evaluateJavascript("window.refresh&&refresh()", null);
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override
+    public void onBackPressed() {
+        web.evaluateJavascript("window.onBack?onBack():false", r -> {
+            if (!"true".equals(r)) MainActivity.super.onBackPressed();
+        });
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (web != null) web.destroy();
+        super.onDestroy();
+    }
+
+    /** Lo que app.html puede pedirle al teléfono. */
+    private class Bridge {
+        @JavascriptInterface public String load() { return Store.load(MainActivity.this); }
+
+        @JavascriptInterface public void save(String json) {
+            Store.save(MainActivity.this, json);
+            FinWidget.refresh(MainActivity.this);
+        }
+
+        @JavascriptInterface public String launchMode() {
+            String m = pendingMode;
+            pendingMode = "";
+            return m;
+        }
+
+        @JavascriptInterface public void haptic() {
+            runOnUiThread(() -> web.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP));
+        }
+
+        @JavascriptInterface public String getReminder() {
+            try {
+                return new JSONObject()
+                        .put("on", Reminder.enabled(MainActivity.this))
+                        .put("h", Store.prefs(MainActivity.this).getInt("rem_h", 20))
+                        .put("m", Store.prefs(MainActivity.this).getInt("rem_m", 30)).toString();
+            } catch (Exception e) { return "null"; }
+        }
+
+        @JavascriptInterface public void setReminder(boolean on, int h, int m) {
+            Reminder.set(MainActivity.this, on, h, m);
+            if (on && Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                runOnUiThread(() -> requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1));
+            }
+        }
+    }
+}
